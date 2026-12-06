@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cosmic Carnival 94 — 3D Console Edition</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="game-container"></div>
+
+<!-- In-game 90s Console HUD -->
+<div id="hud" class="hidden">
+  <div class="hud-top">
+    <div class="hud-box">1UP <span id="score">0</span> <small id="combo" class="hidden"></small></div>
+    <div class="hud-box hud-level">STAGE <span id="level">1</span> <small id="wave-info"></small></div>
+    <div class="hud-right-group">
+      <div class="hud-box">HI-SCORE <span id="high">0</span></div>
+      <button id="mute-btn" class="hud-btn" type="button" title="Toggle Sound (M)">SFX ON</button>
+    </div>
+  </div>
+  <div id="boss-hud" class="hidden">
+    <div id="boss-name">RINGMASTER DREADNOUGHT</div>
+    <div id="boss-hp-bar"><div id="boss-hp-fill"></div></div>
+  </div>
+  <div id="pong-hud" class="hidden">
+    <div class="pong-score-pill">
+      <span class="pong-you">YOU <b id="pong-player-pts">0</b></span>
+      <span class="pong-vs">VS</span>
+      <span class="pong-bot"><b id="pong-bot-pts">0</b> BOT</span>
+      <span id="pong-diff-badge" class="pong-diff-badge">HARD</span>
+    </div>
+    <div id="pong-rally" class="pong-rally">FIRST TO 7 &bull; SMASH: SPACE/CLICK &bull; DIFFICULTY: F</div>
+  </div>
+  <div class="hud-bottom">
+    <div id="hp-wrap">
+      <span class="hp-label">HULL</span>
+      <div id="hp-bar"><div id="hp-fill"></div></div>
+      <span id="hp-text">100/100</span>
+    </div>
+    <div id="weapon">WEAPON: <span id="weapon-name">STANDARD</span></div>
+  </div>
+</div>
+
+<div id="crt-bezel"></div>
+<div id="crt-scanlines"></div>
+<div id="damage-flash"></div>
+<div id="popups"></div>
+<div id="banner" class="hidden"></div>
+
+<!-- Start screen / 90s 2-in-1 Super Cartridge Menu -->
+<div id="start-screen" class="overlay">
+  <div class="panel arcade-panel">
+    <div class="console-header">
+      <span class="console-brand">SUPER COSMIC SYSTEM &bull; 32-BIT</span>
+      <span class="console-power"><i class="led"></i> POWER</span>
+    </div>
+    <div class="bulbs"></div>
+    <h1 class="title">COSMIC CARNIVAL</h1>
+    <h2 class="subtitle">2-IN-1 SUPER CARTRIDGE &bull; 1994 EDITION</h2>
+    <p class="tag blink-prompt">SELECT CARTRIDGE (<kbd>1</kbd> OR <kbd>2</kbd>) OR PRESS START</p>
+
+    <div class="arcade-grid">
+      <div class="arcade-card">
+        <div class="card-badge hard">ROM 01 &bull; HARD</div>
+        <h3>GALACTIC SWARM</h3>
+        <p>Low-poly starfighter action. Formation waves, diving scarabs &amp; stage bosses.</p>
+        <p class="powerups">Items: <span class="p-spread">SPREAD</span> <span class="p-rapid">RAPID</span> <span class="p-shield">SHIELD</span> <span class="p-repair">REPAIR</span></p>
+        <button id="start-btn" class="btn btn-card" type="button">[1] PRESS START</button>
+      </div>
+
+      <div class="arcade-card arcade-card-pong">
+        <div class="card-badge pong">ROM 02 &bull; VS CPU</div>
+        <h3>COSMIC PONG 94</h3>
+        <p>3D championship table tennis with spin curves, power smashes &amp; pro CPU AI.</p>
+        <p class="powerups">CPU: <button id="pong-diff-btn" class="diff-chip" type="button">HARD [F]</button></p>
+        <button id="start-pong-btn" class="btn btn-card btn-pong" type="button">[2] PRESS START</button>
+      </div>
+    </div>
+
+    <div class="controls-grid">
+      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>ARROWS</kbd></div><div>D-Pad Move</div>
+      <div><kbd>SPACE</kbd> / <kbd>CLICK</kbd></div><div>A-Button (Fire / Smash)</div>
+      <div><kbd>F</kbd> &bull; <kbd>P</kbd> &bull; <kbd>M</kbd> &bull; <kbd>R</kbd></div><div>Pong CPU &bull; Pause &bull; Sound &bull; Reset</div>
+    </div>
+    <div class="menu-footer">
+      <span id="menu-highscores" class="menu-hi">HI-SCORE — SWARM: 0 | PONG: 0</span>
+      <button id="reset-score-btn" class="btn btn-danger-sm" type="button">RESET HI-SCORE</button>
+    </div>
+    <div class="bulbs"></div>
+  </div>
+</div>
+
+<!-- Pause screen -->
+<div id="pause-screen" class="overlay hidden">
+  <div class="panel small">
+    <div class="bulbs"></div>
+    <h1 class="title small-title">PAUSED</h1>
+    <p class="tag">Press <kbd>P</kbd> or <kbd>ESC</kbd> to resume &bull; <kbd>M</kbd> sound</p>
+    <div class="pause-actions">
+      <button id="resume-btn" class="btn" type="button">RESUME</button>
+      <button id="pause-restart-btn" class="btn btn-secondary" type="button">RESTART</button>
+      <button id="pause-hub-btn" class="btn btn-secondary" type="button">ARCADE MENU</button>
+    </div>
+    <div class="bulbs"></div>
+  </div>
+</div>
+
+<!-- Game over screen -->
+<div id="game-over-screen" class="overlay hidden">
+  <div class="panel">
+    <div class="bulbs"></div>
+    <h1 id="gameover-title" class="title danger">GAME OVER</h1>
+    <div class="stats">
+      <div>SCORE <span id="final-score">0</span></div>
+      <div>STAGE / ROUND <span id="final-level">1</span></div>
+      <div>HI-SCORE <span id="final-best">0</span></div>
+    </div>
+    <div class="pause-actions">
+      <button id="restart-btn" class="btn" type="button">PLAY AGAIN (R)</button>
+      <button id="gameover-hub-btn" class="btn btn-secondary" type="button">ARCADE MENU</button>
+      <button id="gameover-reset-btn" class="btn btn-danger-sm" type="button">RESET HI-SCORE</button>
+    </div>
+    <div class="bulbs"></div>
+  </div>
+</div>
+
+<script src="lib/three.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
