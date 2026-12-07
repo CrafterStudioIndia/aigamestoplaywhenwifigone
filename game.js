@@ -15,6 +15,7 @@
   // ---------------------------------------------------------------------------
   const SHOOTER_STORAGE_KEY = "cosmic_carnival_high_score_v1";
   const PONG_STORAGE_KEY = "cosmic_carnival_pong_best_v1";
+  const TACTICS_STORAGE_KEY = "cosmic_carnival_pong_tactics_v1";
 
   function loadHighScore(key) {
     try {
@@ -37,8 +38,62 @@
     try {
       window.localStorage.removeItem(SHOOTER_STORAGE_KEY);
       window.localStorage.removeItem(PONG_STORAGE_KEY);
+      window.localStorage.removeItem(TACTICS_STORAGE_KEY);
     } catch (_) {
       // Ignore storage restriction errors in sandboxed/file contexts.
+    }
+  }
+
+  function createDefaultBotMemory() {
+    return {
+      shotsObserved: 0,
+      targetXMean: 0,
+      crossCourtRate: 0.5,
+      smashRate: 0.2,
+      avgDepthZ: 8.8,
+      recoveryXMean: 0,
+      leftMisses: 0,
+      rightMisses: 0,
+      dropMisses: 0,
+      lastBotZone: "center",
+      lastBotShotType: "drive",
+      pendingRecoveryTimer: 0,
+      activeTactic: "SCANNING STYLE",
+    };
+  }
+
+  function loadBotMemory() {
+    const def = createDefaultBotMemory();
+    try {
+      const raw = window.localStorage.getItem(TACTICS_STORAGE_KEY);
+      if (!raw) return def;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        return Object.assign(def, parsed, { pendingRecoveryTimer: 0 });
+      }
+    } catch (_) {
+      // Ignore storage/parse errors.
+    }
+    return def;
+  }
+
+  function saveBotMemory(mem) {
+    try {
+      const copy = {
+        shotsObserved: mem.shotsObserved,
+        targetXMean: Number(mem.targetXMean.toFixed(2)),
+        crossCourtRate: Number(mem.crossCourtRate.toFixed(2)),
+        smashRate: Number(mem.smashRate.toFixed(2)),
+        avgDepthZ: Number(mem.avgDepthZ.toFixed(2)),
+        recoveryXMean: Number(mem.recoveryXMean.toFixed(2)),
+        leftMisses: mem.leftMisses,
+        rightMisses: mem.rightMisses,
+        dropMisses: mem.dropMisses,
+        activeTactic: mem.activeTactic,
+      };
+      window.localStorage.setItem(TACTICS_STORAGE_KEY, JSON.stringify(copy));
+    } catch (_) {
+      // Ignore storage restriction errors.
     }
   }
 
@@ -918,10 +973,10 @@
   };
 
   const PONG_DIFFICULTIES = [
-    { name: "EASY", maxSpeed: 12.5, accel: 42, roundSpeed: 1.3, power: 15.8, spinScale: 0.45, smashRate: 0.25 },
-    { name: "NORMAL", maxSpeed: 16.0, accel: 64, roundSpeed: 1.7, power: 17.4, spinScale: 0.75, smashRate: 0.6 },
-    { name: "HARD", maxSpeed: 19.2, accel: 86, roundSpeed: 2.2, power: 18.8, spinScale: 1.0, smashRate: 1.0 },
-    { name: "PRO 94", maxSpeed: 24.0, accel: 118, roundSpeed: 2.7, power: 21.0, spinScale: 1.25, smashRate: 1.0 },
+    { name: "EASY", maxSpeed: 12.5, accel: 42, roundSpeed: 1.3, power: 15.8, spinScale: 0.45, smashRate: 0.25, adaptWeight: 0.3 },
+    { name: "NORMAL", maxSpeed: 16.0, accel: 64, roundSpeed: 1.7, power: 17.4, spinScale: 0.75, smashRate: 0.6, adaptWeight: 0.65 },
+    { name: "HARD", maxSpeed: 19.2, accel: 86, roundSpeed: 2.2, power: 18.8, spinScale: 1.0, smashRate: 1.0, adaptWeight: 0.9 },
+    { name: "PRO 94", maxSpeed: 24.0, accel: 118, roundSpeed: 2.7, power: 21.0, spinScale: 1.25, smashRate: 1.0, adaptWeight: 1.0 },
   ];
 
   const pongVisual = {
@@ -940,6 +995,7 @@
     rally: 0,
     serveTimer: 0,
     serveTo: "player",
+    botMemory: loadBotMemory(),
     player: {
       x: 0,
       z: 9.8,
@@ -1129,6 +1185,7 @@
   }
 
   function awardPongPoint(winner, reasonText) {
+    const mem = pongState.botMemory;
     if (winner === "player") {
       pongState.playerPts += 1;
       addScore(150 + pongState.rally * 35);
@@ -1136,9 +1193,14 @@
       spawnScreenPopup(pongVisual.ball.position, `POINT! ${reasonText}`, "#7dff5a");
     } else {
       pongState.botPts += 1;
+      // Reinforce whichever zone or shot type broke the player's defense
+      if (mem.lastBotZone === "left") mem.leftMisses += 1;
+      else if (mem.lastBotZone === "right") mem.rightMisses += 1;
+      if (mem.lastBotShotType === "drop") mem.dropMisses += 1;
       sound.pongPoint(false);
       spawnScreenPopup(pongVisual.ball.position, `BOT POINT! ${reasonText}`, "#ff6699");
     }
+    saveBotMemory(mem);
 
     updateHUD();
 
@@ -1244,10 +1306,32 @@
     }
 
     const diff = PONG_DIFFICULTIES[pongState.difficultyIdx];
+    const mem = pongState.botMemory;
+
+    // Track where the player recovers shortly after striking the ball
+    if (mem.pendingRecoveryTimer > 0) {
+      mem.pendingRecoveryTimer -= dt;
+      if (mem.pendingRecoveryTimer <= 0) {
+        mem.recoveryXMean = mem.recoveryXMean * 0.72 + pp.x * 0.28;
+      }
+    }
+
+    const adaptFactor = Math.min(1, mem.shotsObserved / 6) * diff.adaptWeight;
     const botMaxSpeed = diff.maxSpeed + pongState.round * diff.roundSpeed;
     const botAccel = diff.accel + pongState.round * 10;
-    let targetBotX = pp.x * 0.18;
-    let targetBotZ = -9.8;
+
+    // Anticipate return lane from player's learned cross-court & side biases
+    let anticipatedX = pp.x * 0.18;
+    if (adaptFactor > 0.1) {
+      const crossTarget = -pp.x * 0.65;
+      const lineTarget = pp.x * 0.65;
+      const patternX =
+        crossTarget * mem.crossCourtRate + lineTarget * (1 - mem.crossCourtRate);
+      anticipatedX = (patternX * 0.65 + mem.targetXMean * 0.35) * adaptFactor;
+    }
+
+    let targetBotX = Math.max(-4.5, Math.min(4.5, anticipatedX));
+    let targetBotZ = mem.smashRate > 0.45 && adaptFactor > 0.4 ? -10.3 : -9.8;
     let botWantsSmash = false;
 
     if (b.vz < 0) {
@@ -1372,6 +1456,18 @@
       const spinZ = isSmash ? -8.5 : -2.6;
       b.z = pp.z - 0.78;
       solvePongShot(b, targetX, targetZ, baseSpeed, spinX, spinZ, isSmash ? 0.35 : 0.6);
+
+      // Observe player's shot tactics so the Bot learns & adapts
+      const m = pongState.botMemory;
+      const alpha = m.shotsObserved < 4 ? 0.38 : 0.22;
+      m.shotsObserved += 1;
+      m.targetXMean = m.targetXMean * (1 - alpha) + targetX * alpha;
+      const isCrossCourt = b.x * targetX < -1.5 ? 1 : 0;
+      m.crossCourtRate = m.crossCourtRate * (1 - alpha) + isCrossCourt * alpha;
+      m.smashRate = m.smashRate * (1 - alpha) + (isSmash ? 1 : 0) * alpha;
+      m.avgDepthZ = m.avgDepthZ * (1 - alpha) + pp.z * alpha;
+      m.pendingRecoveryTimer = 0.35;
+
       b.lastHitter = "player";
       b.bouncedOpponentHalf = false;
       b.bouncedPlayerHalfCount = 0;
@@ -1395,7 +1491,7 @@
       updateHUD();
     }
 
-    // Bot Paddle Hit Check (Smart Corner Targeting + Guaranteed Net Clearance)
+    // Bot Paddle Hit Check (Adaptive Tactical Counter + Guaranteed Net Clearance)
     if (
       b.vz < 0 &&
       Math.abs(b.z - bp.z) < 0.82 &&
@@ -1404,16 +1500,64 @@
       b.y > -0.2
     ) {
       const diff = PONG_DIFFICULTIES[pongState.difficultyIdx];
+      const mem = pongState.botMemory;
+      const adapt = Math.min(1, mem.shotsObserved / 5) * diff.adaptWeight;
+
       const isBotSmash = b.y > 1.18 && b.z > -9.2 && Math.random() <= diff.smashRate;
-      const botPower =
+
+      // Predict where player will be at impact + factor in weak side & depth habits
+      const predPlayerX = Math.max(
+        -PONG.halfW,
+        Math.min(PONG.halfW, pp.x + pp.vx * 0.32 * adapt + mem.recoveryXMean * 0.25 * adapt)
+      );
+      const leftScore =
+        Math.abs(-4.8 - predPlayerX) + mem.leftMisses * 1.4 * adapt;
+      const rightScore =
+        Math.abs(4.8 - predPlayerX) + mem.rightMisses * 1.4 * adapt;
+      const openSide =
+        leftScore > rightScore + 0.4
+          ? -1
+          : rightScore > leftScore + 0.4
+          ? 1
+          : pp.x > 0
+          ? -1
+          : 1;
+
+      // Tactical depth counter: drop shot vs deep camper, deep drive vs net rusher
+      let shotType = "drive";
+      let aimZ = isBotSmash ? 6.4 : 7.4;
+      let botPower =
         (isBotSmash ? diff.power + 4.5 : diff.power) +
         pongState.round * 1.35 +
         Math.min(7, pongState.rally * 0.42);
-      const openSide = pp.x > 0.9 ? -1 : pp.x < -0.9 ? 1 : Math.random() < 0.5 ? -1 : 1;
-      const aimX = openSide * (2.6 + Math.random() * 2.7);
-      const aimZ = isBotSmash ? 6.4 : 7.4;
+      let tacticLabel = openSide < 0 ? "TARGETING LEFT" : "TARGETING RIGHT";
+
+      if (!isBotSmash && adapt > 0.45 && mem.avgDepthZ > 9.35 && Math.random() < 0.38 * adapt + mem.dropMisses * 0.08) {
+        shotType = "drop";
+        aimZ = 4.2;
+        botPower = Math.max(13.5, diff.power * 0.82);
+        tacticLabel = "DROP VS DEEP CAMP";
+      } else if (adapt > 0.45 && mem.avgDepthZ < 7.0) {
+        shotType = "deep";
+        aimZ = 8.9;
+        botPower += 1.6;
+        tacticLabel = "DEEP DRIVE VS RUSH";
+      } else if (adapt > 0.5 && mem.crossCourtRate > 0.65) {
+        tacticLabel = "READING CROSS-COURT";
+      } else if (adapt > 0.5 && mem.smashRate > 0.5) {
+        tacticLabel = "ANTI-SMASH DEFENSE";
+      }
+
+      const prevTactic = mem.activeTactic;
+      mem.activeTactic = tacticLabel;
+      mem.lastBotZone = openSide < 0 ? "left" : "right";
+      mem.lastBotShotType = shotType;
+
+      const aimX = openSide * (2.9 + Math.random() * 2.5);
       const chosenSpinX = openSide * -(2.2 + pongState.round * 0.45) * diff.spinScale;
-      const chosenSpinZ = (isBotSmash ? -7.8 : -3.2 - pongState.round * 0.45) * diff.spinScale;
+      const chosenSpinZ =
+        (isBotSmash ? -7.8 : shotType === "drop" ? -1.4 : -3.4 - pongState.round * 0.45) *
+        diff.spinScale;
 
       b.z = bp.z + 0.78;
       solvePongShot(b, aimX, aimZ, botPower, chosenSpinX, chosenSpinZ, 0.72);
@@ -1422,12 +1566,16 @@
       b.bouncedPlayerHalfCount = 0;
       b.bouncedBotHalfCount = 0;
       pongState.rally += 1;
-      pongVisual.ball.material.color.setHex(isBotSmash ? 0xff4477 : 0xffe066);
+      pongVisual.ball.material.color.setHex(
+        isBotSmash ? 0xff4477 : shotType === "drop" ? 0x66e0ff : 0xffe066
+      );
 
       sound.pongPaddle(isBotSmash);
       spawnBurst(new THREE.Vector3(b.x, b.y, b.z), 0xff3377, isBotSmash ? 12 : 8, 9, 0.7);
       if (isBotSmash) {
         spawnScreenPopup(pongVisual.ball.position, "BOT SMASH!", "#ff5588");
+      } else if (tacticLabel !== prevTactic && mem.shotsObserved >= 4) {
+        spawnScreenPopup(pongVisual.ball.position, `ADAPT: ${tacticLabel}`, "#33e6ff");
       }
       updateHUD();
     }
@@ -1601,13 +1749,14 @@
     clearStoredHighScores();
     state.highScoreShooter = 0;
     state.highScorePong = 0;
+    pongState.botMemory = createDefaultBotMemory();
     highEl.textContent = "0";
     finalBestEl.textContent = "0";
     updateMenuHighScoresUI();
     sound.unlock();
     sound.shieldBlock();
     if (state.mode === "playing" || state.mode === "gameover") {
-      showBanner("HI-SCORES CLEARED!");
+      showBanner("HI-SCORES & BOT MEMORY CLEARED!");
     }
   }
 
@@ -1626,10 +1775,13 @@
       pongPlayerPtsEl.textContent = String(pongState.playerPts);
       pongBotPtsEl.textContent = String(pongState.botPts);
       updateDifficultyUI();
+      const tactic = pongState.botMemory.shotsObserved >= 3
+        ? `BOT: ${pongState.botMemory.activeTactic}`
+        : "BOT: LEARNING YOUR STYLE";
       pongRallyEl.textContent =
         pongState.rally > 1
-          ? `RALLY x${pongState.rally} • SMASH: SPACE/CLICK • DIFFICULTY: F`
-          : `FIRST TO ${PONG.winPoints} • SMASH: SPACE/CLICK • DIFFICULTY: F`;
+          ? `RALLY x${pongState.rally} • ${tactic} • F: DIFF`
+          : `FIRST TO ${PONG.winPoints} • ${tactic} • F: DIFF`;
       return;
     }
 
