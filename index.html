@@ -99,8 +99,8 @@
     <p class="tag">Press <kbd>P</kbd> or <kbd>ESC</kbd> to resume &bull; <kbd>M</kbd> sound</p>
     <div class="pause-actions">
       <button id="resume-btn" class="btn" type="button">RESUME</button>
-      <button id="pause-restart-btn" class="btn btn-secondary" type="button">RESTART</button>
-      <button id="pause-hub-btn" class="btn btn-secondary" type="button">ARCADE MENU</button>
+      <button id="pause-restart-btn" class="btn btn-secondary" type="button">RETRY</button>
+      <button id="pause-hub-btn" class="btn btn-secondary" type="button">CARTRIDGE MENU</button>
     </div>
     <div class="bulbs"></div>
   </div>
@@ -109,16 +109,21 @@
 <!-- Game over screen -->
 <div id="game-over-screen" class="overlay hidden">
   <div class="panel">
+    <div class="console-header">
+      <span class="console-brand">INSERT COIN &bull; CONTINUE?</span>
+      <span class="console-power"><i class="led"></i> READY</span>
+    </div>
     <div class="bulbs"></div>
     <h1 id="gameover-title" class="title danger">GAME OVER</h1>
+    <p class="subtitle blink-prompt">PRESS R TO RETRY</p>
     <div class="stats">
       <div>SCORE <span id="final-score">0</span></div>
       <div>STAGE / ROUND <span id="final-level">1</span></div>
       <div>HI-SCORE <span id="final-best">0</span></div>
     </div>
     <div class="pause-actions">
-      <button id="restart-btn" class="btn" type="button">PLAY AGAIN (R)</button>
-      <button id="gameover-hub-btn" class="btn btn-secondary" type="button">ARCADE MENU</button>
+      <button id="restart-btn" class="btn" type="button">RETRY (R)</button>
+      <button id="gameover-hub-btn" class="btn btn-secondary" type="button">CARTRIDGE MENU</button>
       <button id="gameover-reset-btn" class="btn btn-danger-sm" type="button">RESET HI-SCORE</button>
     </div>
     <div class="bulbs"></div>
